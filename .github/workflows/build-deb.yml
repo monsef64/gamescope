@@ -86,16 +86,18 @@ jobs:
 
       - name: Stage installation
         run: |
+          set -euo pipefail
           rm -rf pkg
           mkdir -p pkg/stage
-          if ! DESTDIR="$PWD/pkg/stage" meson install -C build --skip-subprojects 2>&1 | tee meson-install.log; then
+          if ! (
+            cd build
+            DESTDIR="$OLDPWD/pkg/stage" meson install --skip-subprojects
+          ) 2>&1 | tee meson-install.log; then
             echo "::error::meson install failed, last lines:"
             tail -n 8 meson-install.log | sed 's/^/::error::/'
             exit 1
           fi
-          echo "::notice::install log lines: $(wc -l < meson-install.log)"
-          tail -n 8 meson-install.log | sed 's/^/::notice::/'
-          find pkg/stage | head -n 15 | sed 's/^/::notice::/'
+          test -x pkg/stage/usr/bin/gamescope
 
       - name: Build .deb package
         id: deb
@@ -161,10 +163,10 @@ jobs:
           if ! (
           dpkg-deb --info '${{ steps.deb.outputs.path }}'
           dpkg-deb --contents '${{ steps.deb.outputs.path }}'
-          echo "::notice::deb size: $(stat -c%s '${{ steps.deb.outputs.path }}') bytes; staged files: $(find pkg/stage -type f | wc -l)"
-          dpkg-deb --contents '${{ steps.deb.outputs.path }}' | grep -E 'bin/|VkLayer' | head -n 10 | sed 's/^/::notice::/'
+          dpkg-deb --contents '${{ steps.deb.outputs.path }}' | grep -q 'usr/bin/gamescope$'
+          echo "::notice::deb size: $(stat -c%s '${{ steps.deb.outputs.path }}') bytes"
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '${{ steps.deb.outputs.path }}'
-          gamescope --version
+          cmp -s /usr/bin/gamescope pkg/stage/usr/bin/gamescope
           ) 2>&1 | tee verify-deb.log; then
             echo "::error::package verification failed, last lines:"
             tail -n 8 verify-deb.log | sed 's/^/::error::/'

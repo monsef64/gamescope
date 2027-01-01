@@ -32,6 +32,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential cmake dpkg-dev glslang-tools hwdata meson ninja-build pkgconf \
             libavif-dev libbenchmark-dev libcap-dev libcatch2-dev libdecor-0-dev \
@@ -55,48 +56,29 @@ jobs:
           # with the features gamescope requires, rather than relying on the
           # distro's build flags. OpenVR integration and libei input emulation
           # are disabled to keep the package buildable from Ubuntu's repos only.
-          if ! meson setup build \
+          meson setup build \
             --prefix=/usr \
             --buildtype=release \
             --auto-features=enabled \
             -Dforce_fallback_for=libliftoff,vkroots,wlroots \
             -Dinput_emulation=disabled \
-            -Denable_openvr_support=false 2>&1 | tee meson-setup.log; then
-            echo "::error::meson setup failed, last lines:"
-            tail -n 8 meson-setup.log | sed 's/^/::error::/'
-            exit 1
-          fi
+            -Denable_openvr_support=false
 
       - name: Compile
-        run: |
-          if ! meson compile -C build 2>&1 | tee meson-compile.log; then
-            echo "::error::meson compile failed, last lines:"
-            tail -n 8 meson-compile.log | sed 's/^/::error::/'
-            exit 1
-          fi
+        run: meson compile -C build
 
       - name: Run unit tests
-        run: |
-          if ! meson test -C build --suite gamescope -v 2>&1 | tee meson-test.log; then
-            echo "::error::meson test failed, last lines:"
-            tail -n 8 meson-test.log | sed 's/^/::error::/'
-            exit 1
-          fi
+        run: meson test -C build --suite gamescope -v
 
       - name: Stage installation
         run: |
           rm -rf pkg
           mkdir -p pkg/stage
-          if ! DESTDIR="$PWD/pkg/stage" meson install -C build --skip-subprojects 2>&1 | tee meson-install.log; then
-            echo "::error::meson install failed, last lines:"
-            tail -n 8 meson-install.log | sed 's/^/::error::/'
-            exit 1
-          fi
+          DESTDIR="$PWD/pkg/stage" meson install -C build --skip-subprojects
 
       - name: Build .deb package
         id: deb
         run: |
-          if ! (
           set -euo pipefail
           STAGE="$PWD/pkg/stage"
           ARCH="$(dpkg --print-architecture)"
@@ -146,24 +128,13 @@ jobs:
           DEB="$PWD/gamescope_${VERSION}_${ARCH}.deb"
           dpkg-deb --build --root-owner-group "$STAGE" "$DEB"
           echo "path=$DEB" >> "$GITHUB_OUTPUT"
-          ) 2>&1 | tee build-deb.log; then
-            echo "::error::package build failed, last lines:"
-            tail -n 8 build-deb.log | sed 's/^/::error::/'
-            exit 1
-          fi
 
       - name: Verify package
         run: |
-          if ! (
           dpkg-deb --info '${{ steps.deb.outputs.path }}'
           dpkg-deb --contents '${{ steps.deb.outputs.path }}'
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '${{ steps.deb.outputs.path }}'
           gamescope --version
-          ) 2>&1 | tee verify-deb.log; then
-            echo "::error::package verification failed, last lines:"
-            tail -n 8 verify-deb.log | sed 's/^/::error::/'
-            exit 1
-          fi
 
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v7

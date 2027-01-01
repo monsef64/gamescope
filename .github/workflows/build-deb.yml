@@ -20,17 +20,10 @@ concurrency:
 jobs:
   build:
     name: Build .deb
-    runs-on: ubuntu-latest
-    # Debian unstable provides wayland >= 1.23, Vulkan-Headers >= 1.4.335,
+    # Ubuntu 26.04 provides wayland >= 1.23, Vulkan-Headers >= 1.4.335,
     # libavif >= 1.0.0 and the other recent libraries gamescope needs.
-    container: debian:unstable
+    runs-on: ubuntu-26.04
     steps:
-      - name: Install git and CA certificates
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates git
-
       - name: Checkout
         uses: actions/checkout@v6
         with:
@@ -61,7 +54,7 @@ jobs:
           # wlroots, libliftoff and vkroots are built from the pinned submodules
           # with the features gamescope requires, rather than relying on the
           # distro's build flags. OpenVR integration and libei input emulation
-          # are disabled to keep the package buildable from Debian main only.
+          # are disabled to keep the package buildable from Ubuntu's repos only.
           meson setup build \
             --prefix=/usr \
             --buildtype=release \

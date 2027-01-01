@@ -23,6 +23,10 @@ jobs:
     # Ubuntu 26.04 provides wayland >= 1.23, Vulkan-Headers >= 1.4.335,
     # libavif >= 1.0.0 and the other recent libraries gamescope needs.
     runs-on: ubuntu-26.04
+    defaults:
+      run:
+        # pipefail so that failures piped through tee are not hidden.
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -50,15 +54,8 @@ jobs:
             libxrender-dev libxres-dev libxtst-dev libxxf86vm-dev \
             wayland-protocols xwayland
 
-      - name: Install Meson
-        run: |
-          python3 -m venv .meson-venv
-          .meson-venv/bin/pip install --quiet 'meson==1.10.1'
-          echo "$PWD/.meson-venv/bin" >> "$GITHUB_PATH"
-
       - name: Configure
         run: |
-          echo "::notice::using meson $(meson --version)"
           # wlroots, libliftoff and vkroots are built from the pinned submodules
           # with the features gamescope requires, rather than relying on the
           # distro's build flags. OpenVR integration and libei input emulation
@@ -97,17 +94,13 @@ jobs:
           rm -rf pkg
           mkdir -p pkg/stage
           if ! (
-            cd build
-            echo "::notice::pwd=$(pwd); build dir: $(ls -1)"
-            echo "::notice::meson-private: $(ls -1 meson-private)"
-            tail -n 10 meson-logs/meson-log.txt | sed 's/^/::notice::/'
-            DESTDIR="$OLDPWD/pkg/stage" meson install --skip-subprojects
+            DESTDIR="$PWD/pkg/stage" meson install -C build --skip-subprojects
+            test -x pkg/stage/usr/bin/gamescope
           ) 2>&1 | tee meson-install.log; then
             echo "::error::meson install failed, last lines:"
             tail -n 8 meson-install.log | sed 's/^/::error::/'
             exit 1
           fi
-          test -x pkg/stage/usr/bin/gamescope
 
       - name: Build .deb package
         id: deb
@@ -173,7 +166,8 @@ jobs:
           if ! (
           dpkg-deb --info '${{ steps.deb.outputs.path }}'
           dpkg-deb --contents '${{ steps.deb.outputs.path }}'
-          dpkg-deb --contents '${{ steps.deb.outputs.path }}' | grep -q 'usr/bin/gamescope$'
+          contents="$(dpkg-deb --contents '${{ steps.deb.outputs.path }}')"
+          grep -q 'usr/bin/gamescope$' <<<"$contents"
           echo "::notice::deb size: $(stat -c%s '${{ steps.deb.outputs.path }}') bytes"
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '${{ steps.deb.outputs.path }}'
           cmp -s /usr/bin/gamescope pkg/stage/usr/bin/gamescope

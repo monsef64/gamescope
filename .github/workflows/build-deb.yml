@@ -32,7 +32,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential cmake dpkg-dev glslang-tools hwdata meson ninja-build pkgconf \
             libavif-dev libbenchmark-dev libcap-dev libcatch2-dev libdecor-0-dev \
             libdisplay-info-dev libdrm-dev libinput-dev libluajit-5.1-dev \
@@ -132,7 +132,7 @@ jobs:
         run: |
           dpkg-deb --info '${{ steps.deb.outputs.path }}'
           dpkg-deb --contents '${{ steps.deb.outputs.path }}'
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '${{ steps.deb.outputs.path }}'
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '${{ steps.deb.outputs.path }}'
           gamescope --version
 
       - name: Upload .deb artifact

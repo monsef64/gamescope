@@ -93,6 +93,9 @@ jobs:
             tail -n 8 meson-install.log | sed 's/^/::error::/'
             exit 1
           fi
+          echo "::notice::install log lines: $(wc -l < meson-install.log)"
+          tail -n 8 meson-install.log | sed 's/^/::notice::/'
+          find pkg/stage | head -n 15 | sed 's/^/::notice::/'
 
       - name: Build .deb package
         id: deb

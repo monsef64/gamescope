@@ -158,6 +158,8 @@ jobs:
           if ! (
           dpkg-deb --info '${{ steps.deb.outputs.path }}'
           dpkg-deb --contents '${{ steps.deb.outputs.path }}'
+          echo "::notice::deb size: $(stat -c%s '${{ steps.deb.outputs.path }}') bytes; staged files: $(find pkg/stage -type f | wc -l)"
+          dpkg-deb --contents '${{ steps.deb.outputs.path }}' | grep -E 'bin/|VkLayer' | head -n 10 | sed 's/^/::notice::/'
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '${{ steps.deb.outputs.path }}'
           gamescope --version
           ) 2>&1 | tee verify-deb.log; then

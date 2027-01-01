@@ -68,7 +68,12 @@ jobs:
           fi
 
       - name: Compile
-        run: meson compile -C build
+        run: |
+          if ! meson compile -C build 2>&1 | tee meson-compile.log; then
+            echo "::error::meson compile failed, last lines:"
+            tail -n 8 meson-compile.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Run unit tests
         run: meson test -C build --suite gamescope -v

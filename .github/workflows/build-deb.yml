@@ -20,17 +20,14 @@ concurrency:
 jobs:
   build:
     name: Build .deb
-    runs-on: ubuntu-latest
-    # Debian unstable provides wayland >= 1.23, Vulkan-Headers >= 1.4.335,
+    # Ubuntu 26.04 provides wayland >= 1.23, Vulkan-Headers >= 1.4.335,
     # libavif >= 1.0.0 and the other recent libraries gamescope needs.
-    container: debian:unstable
+    runs-on: ubuntu-26.04
+    defaults:
+      run:
+        # pipefail so that failures piped through tee are not hidden.
+        shell: bash
     steps:
-      - name: Install git and CA certificates
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates git
-
       - name: Checkout
         uses: actions/checkout@v6
         with:
@@ -39,9 +36,10 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential cmake dpkg-dev glslang-tools hwdata meson ninja-build pkgconf \
-            libavif-dev libbenchmark-dev libcap-dev libcatch2-dev libdecor-0-dev \
+            liblcms2-dev libavif-dev libbenchmark-dev libcap-dev libcatch2-dev libdecor-0-dev \
             libdisplay-info-dev libdrm-dev libinput-dev libluajit-5.1-dev \
             libpipewire-0.3-dev libpixman-1-dev libsdl2-dev libseat-dev \
             libudev-dev libvulkan-dev libwayland-dev \
@@ -61,30 +59,53 @@ jobs:
           # wlroots, libliftoff and vkroots are built from the pinned submodules
           # with the features gamescope requires, rather than relying on the
           # distro's build flags. OpenVR integration and libei input emulation
-          # are disabled to keep the package buildable from Debian main only.
-          meson setup build \
+          # are disabled to keep the package buildable from Ubuntu's repos only.
+          if ! meson setup build \
             --prefix=/usr \
             --buildtype=release \
             --auto-features=enabled \
             -Dforce_fallback_for=libliftoff,vkroots,wlroots \
             -Dinput_emulation=disabled \
-            -Denable_openvr_support=false
+            -Denable_openvr_support=false 2>&1 | tee meson-setup.log; then
+            echo "::error::meson setup failed, last lines:"
+            tail -n 8 meson-setup.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Compile
-        run: meson compile -C build
+        run: |
+          if ! meson compile -C build 2>&1 | tee meson-compile.log; then
+            echo "::error::meson compile failed, last lines:"
+            tail -n 8 meson-compile.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Run unit tests
-        run: meson test -C build --suite gamescope -v
+        run: |
+          if ! meson test -C build --suite gamescope -v 2>&1 | tee meson-test.log; then
+            echo "::error::meson test failed, last lines:"
+            tail -n 8 meson-test.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Stage installation
         run: |
+          set -euo pipefail
           rm -rf pkg
           mkdir -p pkg/stage
-          DESTDIR="$PWD/pkg/stage" meson install -C build --skip-subprojects
+          if ! (
+            DESTDIR="$PWD/pkg/stage" meson install -C build --skip-subprojects
+            test -x pkg/stage/usr/bin/gamescope
+          ) 2>&1 | tee meson-install.log; then
+            echo "::error::meson install failed, last lines:"
+            tail -n 8 meson-install.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Build .deb package
         id: deb
         run: |
+          if ! (
           set -euo pipefail
           STAGE="$PWD/pkg/stage"
           ARCH="$(dpkg --print-architecture)"
@@ -134,13 +155,27 @@ jobs:
           DEB="$PWD/gamescope_${VERSION}_${ARCH}.deb"
           dpkg-deb --build --root-owner-group "$STAGE" "$DEB"
           echo "path=$DEB" >> "$GITHUB_OUTPUT"
+          ) 2>&1 | tee build-deb.log; then
+            echo "::error::package build failed, last lines:"
+            tail -n 8 build-deb.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Verify package
         run: |
+          if ! (
           dpkg-deb --info '${{ steps.deb.outputs.path }}'
           dpkg-deb --contents '${{ steps.deb.outputs.path }}'
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '${{ steps.deb.outputs.path }}'
-          gamescope --version
+          contents="$(dpkg-deb --contents '${{ steps.deb.outputs.path }}')"
+          grep -q 'usr/bin/gamescope$' <<<"$contents"
+          echo "::notice::deb size: $(stat -c%s '${{ steps.deb.outputs.path }}') bytes"
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '${{ steps.deb.outputs.path }}'
+          cmp -s /usr/bin/gamescope pkg/stage/usr/bin/gamescope
+          ) 2>&1 | tee verify-deb.log; then
+            echo "::error::package verification failed, last lines:"
+            tail -n 8 verify-deb.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v7

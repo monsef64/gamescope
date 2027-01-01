@@ -77,17 +77,27 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: meson test -C build --suite gamescope -v
+        run: |
+          if ! meson test -C build --suite gamescope -v 2>&1 | tee meson-test.log; then
+            echo "::error::meson test failed, last lines:"
+            tail -n 8 meson-test.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Stage installation
         run: |
           rm -rf pkg
           mkdir -p pkg/stage
-          DESTDIR="$PWD/pkg/stage" meson install -C build --skip-subprojects
+          if ! DESTDIR="$PWD/pkg/stage" meson install -C build --skip-subprojects 2>&1 | tee meson-install.log; then
+            echo "::error::meson install failed, last lines:"
+            tail -n 8 meson-install.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Build .deb package
         id: deb
         run: |
+          if ! (
           set -euo pipefail
           STAGE="$PWD/pkg/stage"
           ARCH="$(dpkg --print-architecture)"
@@ -137,13 +147,24 @@ jobs:
           DEB="$PWD/gamescope_${VERSION}_${ARCH}.deb"
           dpkg-deb --build --root-owner-group "$STAGE" "$DEB"
           echo "path=$DEB" >> "$GITHUB_OUTPUT"
+          ) 2>&1 | tee build-deb.log; then
+            echo "::error::package build failed, last lines:"
+            tail -n 8 build-deb.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Verify package
         run: |
+          if ! (
           dpkg-deb --info '${{ steps.deb.outputs.path }}'
           dpkg-deb --contents '${{ steps.deb.outputs.path }}'
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '${{ steps.deb.outputs.path }}'
           gamescope --version
+          ) 2>&1 | tee verify-deb.log; then
+            echo "::error::package verification failed, last lines:"
+            tail -n 8 verify-deb.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v7

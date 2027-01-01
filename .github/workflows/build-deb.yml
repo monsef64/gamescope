@@ -55,13 +55,17 @@ jobs:
           # with the features gamescope requires, rather than relying on the
           # distro's build flags. OpenVR integration and libei input emulation
           # are disabled to keep the package buildable from Ubuntu's repos only.
-          meson setup build \
+          if ! meson setup build \
             --prefix=/usr \
             --buildtype=release \
             --auto-features=enabled \
             -Dforce_fallback_for=libliftoff,vkroots,wlroots \
             -Dinput_emulation=disabled \
-            -Denable_openvr_support=false
+            -Denable_openvr_support=false; then
+            echo "::error::meson setup failed:"
+            grep -E 'ERROR|Dependency|Found|Not found|Run-time dependency|Would need|requires|problem' build/meson-logs/meson-log.txt | tail -n 40 | sed 's/^/::error::/' || true
+            exit 1
+          fi
 
       - name: Compile
         run: meson compile -C build

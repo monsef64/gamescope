@@ -38,8 +38,8 @@ jobs:
         run: |
           sudo DEBIAN_FRONTEND=noninteractive apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            build-essential cmake dpkg-dev glslang-tools hwdata ninja-build pkgconf python3-venv \
-            libavif-dev libbenchmark-dev libcap-dev libcatch2-dev libdecor-0-dev \
+            build-essential cmake dpkg-dev glslang-tools hwdata meson ninja-build pkgconf \
+            liblcms2-dev libavif-dev libbenchmark-dev libcap-dev libcatch2-dev libdecor-0-dev \
             libdisplay-info-dev libdrm-dev libinput-dev libluajit-5.1-dev \
             libpipewire-0.3-dev libpixman-1-dev libsdl2-dev libseat-dev \
             libudev-dev libvulkan-dev libwayland-dev \

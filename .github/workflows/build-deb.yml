@@ -91,8 +91,9 @@ jobs:
           mkdir -p pkg/stage
           if ! (
             cd build
-            echo "::notice::meson $(meson --version) in $(pwd); meson-private: $(ls meson-private)"
-            echo "::notice::meson-logs: $(ls meson-logs)"
+            echo "::notice::before reconfigure: $(ls meson-private/install.dat 2>&1)"
+            meson setup --reconfigure .
+            echo "::notice::after reconfigure: $(ls meson-private/install.dat 2>&1)"
             DESTDIR="$OLDPWD/pkg/stage" meson install --skip-subprojects
           ) 2>&1 | tee meson-install.log; then
             echo "::error::meson install failed, last lines:"

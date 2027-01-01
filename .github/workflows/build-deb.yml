@@ -1,0 +1,178 @@
+name: Build Debian package
+
+on:
+  push:
+    branches: [ master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+  release:
+    types: [ published ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deb-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build .deb
+    runs-on: ubuntu-latest
+    # Debian unstable provides wayland >= 1.23, Vulkan-Headers >= 1.4.335,
+    # libavif >= 1.0.0 and the other recent libraries gamescope needs.
+    container: debian:unstable
+    steps:
+      - name: Install git and CA certificates
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git
+
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential cmake dpkg-dev glslang-tools hwdata meson ninja-build pkgconf \
+            libavif-dev libbenchmark-dev libcap-dev libcatch2-dev libdecor-0-dev \
+            libdisplay-info-dev libdrm-dev libinput-dev libluajit-5.1-dev \
+            libpipewire-0.3-dev libpixman-1-dev libsdl2-dev libseat-dev \
+            libudev-dev libvulkan-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev \
+            libxcb-composite0-dev libxcb-dri3-dev libxcb-errors-dev \
+            libxcb-ewmh-dev libxcb-icccm4-dev libxcb-image0-dev \
+            libxcb-present-dev libxcb-render-util0-dev libxcb-render0-dev \
+            libxcb-res0-dev libxcb-shm0-dev libxcb-xfixes0-dev \
+            libxcb-xinput-dev libxcb1-dev \
+            libxcomposite-dev libxcursor-dev libxdamage-dev libxext-dev \
+            libxfixes-dev libxkbcommon-dev libxi-dev libxmu-dev \
+            libxrender-dev libxres-dev libxtst-dev libxxf86vm-dev \
+            wayland-protocols xwayland
+
+      - name: Configure
+        run: |
+          # wlroots, libliftoff and vkroots are built from the pinned submodules
+          # with the features gamescope requires, rather than relying on the
+          # distro's build flags. OpenVR integration and libei input emulation
+          # are disabled to keep the package buildable from Debian main only.
+          meson setup build \
+            --prefix=/usr \
+            --buildtype=release \
+            --auto-features=enabled \
+            -Dforce_fallback_for=libliftoff,vkroots,wlroots \
+            -Dinput_emulation=disabled \
+            -Denable_openvr_support=false
+
+      - name: Compile
+        run: meson compile -C build
+
+      - name: Run unit tests
+        run: meson test -C build --suite gamescope -v
+
+      - name: Stage installation
+        run: |
+          rm -rf pkg
+          mkdir -p pkg/stage
+          DESTDIR="$PWD/pkg/stage" meson install -C build --skip-subprojects
+
+      - name: Build .deb package
+        id: deb
+        run: |
+          set -euo pipefail
+          STAGE="$PWD/pkg/stage"
+          ARCH="$(dpkg --print-architecture)"
+          GIT_HASH="$(git rev-parse --short=12 HEAD)"
+          GIT_DATE="$(git log -1 --format=%cd --date=format:%Y%m%d)"
+          TAG="$(git describe --tags --exact-match 2>/dev/null || true)"
+
+          if [[ "${TAG:-}" =~ ^v?[0-9]+(\.[0-9]+)*$ ]]; then
+            VERSION="${TAG#v}-1"
+          else
+            VERSION="0.0.0+git${GIT_DATE}.${GIT_HASH}-1"
+          fi
+
+          # Derive accurate shared library dependencies from the staged binaries.
+          mkdir -p pkg/debian
+          cat > pkg/debian/control <<'EOF'
+          Source: gamescope
+          Package: gamescope
+          Architecture: any
+          Depends: ${shlibs:Depends}
+          EOF
+          mapfile -t BINARIES < <(find "$STAGE/usr/bin" "$STAGE/usr/lib" -type f \( -executable -o -name '*.so*' \) 2>/dev/null)
+          SHLIBS_DEPENDS="$(cd pkg && dpkg-shlibdeps -O "${BINARIES[@]}" | sed -n 's/^shlibs:Depends=//p')"
+
+          mkdir -p "$STAGE/DEBIAN"
+          cat > "$STAGE/DEBIAN/control" <<EOF
+          Package: gamescope
+          Version: ${VERSION}
+          Section: games
+          Priority: optional
+          Architecture: ${ARCH}
+          Maintainer: Gamescope CI <noreply@github.com>
+          Homepage: https://github.com/ValveSoftware/gamescope
+          Depends: xwayland${SHLIBS_DEPENDS:+, ${SHLIBS_DEPENDS}}
+          Recommends: seatd, zenity, hwdata, libcap2-bin, libdecor-0-plugin-1-cairo
+          Description: Micro-compositor for game scaling
+           Gamescope wraps your games to give them scaling and fullscreen options. It
+           provides a Wayland compositor to your games, but gamescope runs under both
+           Wayland and X.org.
+           .
+           Your game sees a virtual display at the resolution you specified, and you
+           see a scaled view in a window or fullscreen.
+          EOF
+          chmod 0755 "$STAGE/DEBIAN"
+          chmod 0644 "$STAGE/DEBIAN/control"
+
+          DEB="$PWD/gamescope_${VERSION}_${ARCH}.deb"
+          dpkg-deb --build --root-owner-group "$STAGE" "$DEB"
+          echo "path=$DEB" >> "$GITHUB_OUTPUT"
+
+      - name: Verify package
+        run: |
+          dpkg-deb --info '${{ steps.deb.outputs.path }}'
+          dpkg-deb --contents '${{ steps.deb.outputs.path }}'
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '${{ steps.deb.outputs.path }}'
+          gamescope --version
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: gamescope-deb
+          path: ${{ steps.deb.outputs.path }}
+          if-no-files-found: error
+
+  release:
+    name: Attach .deb to release
+    needs: build
+    if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download .deb artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: gamescope-deb
+          path: dist
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          set -euo pipefail
+          deb="$(find dist -name '*.deb' -print -quit)"
+          test -n "$deb"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$deb" --clobber
+          else
+            echo "No GitHub release found for tag $TAG; skipping release upload."
+          fi

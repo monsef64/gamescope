@@ -61,9 +61,9 @@ jobs:
             --auto-features=enabled \
             -Dforce_fallback_for=libliftoff,vkroots,wlroots \
             -Dinput_emulation=disabled \
-            -Denable_openvr_support=false; then
-            echo "::error::meson setup failed:"
-            grep -E 'ERROR|Dependency|Found|Not found|Run-time dependency|Would need|requires|problem' build/meson-logs/meson-log.txt | tail -n 40 | sed 's/^/::error::/' || true
+            -Denable_openvr_support=false 2>&1 | tee meson-setup.log; then
+            echo "::error::meson setup failed, last lines:"
+            tail -n 8 meson-setup.log | sed 's/^/::error::/'
             exit 1
           fi
 

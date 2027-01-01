@@ -91,6 +91,7 @@ jobs:
           mkdir -p pkg/stage
           if ! (
             cd build
+            echo "::notice::meson $(meson --version) in $(pwd); install.dat: $(ls -l meson-private/install.dat 2>&1)"
             DESTDIR="$OLDPWD/pkg/stage" meson install --skip-subprojects
           ) 2>&1 | tee meson-install.log; then
             echo "::error::meson install failed, last lines:"
